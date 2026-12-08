@@ -1,6 +1,6 @@
 name: Native update probe
 
-# Checks whether a real upstream 'hermes update' keeps an npm-installed bridge
+# Checks whether a real upstream 'nastech update' keeps an npm-installed bridge
 # launchable. It installs the bridge pinned to an older upstream Release and
 # lets the native updater move it forward inside a disposable runner.
 
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   probe:
-    name: Native hermes update (ubuntu-latest)
+    name: Native nastech update (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -52,7 +52,7 @@ jobs:
           EXPECTED_UPSTREAM_DESCRIPTION_B64: SGVybWVzIEFnZW50IGZyb20gTm91cyBSZXNlYXJjaA==
         run: python scripts/sync_upstream_version.py
 
-      - name: Run native hermes update against the npm-installed bridge
+      - name: Run native nastech update against the npm-installed bridge
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/native-update-probe.sh
