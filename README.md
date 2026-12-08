@@ -9,6 +9,32 @@
 [![Telegram chat](https://img.shields.io/badge/Telegram-chat-26A5E4?logo=telegram&logoColor=white)](https://t.me/+AoFg5hgLSlIyYTAy)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+## Important recent changes
+
+- **npm 12 skips the install script.** npm 12 blocks dependency install
+  scripts by default, so a plain install leaves `nastech` without its runtime.
+  Starting with the first npm release after `0.22.2`, the first `nastech`
+  launch provisions the runtime itself, and `nastech-npm setup` does it ahead
+  of time. On `0.22.2` and earlier, install with
+  `npm install --global --allow-scripts=nastech-agent nastech-agent`.
+  See [npm 12 and install scripts](#npm-12-and-install-scripts).
+- **Run `nastech-npm setup` before background use.** Run it once before you
+  register `nastech` with an MCP client or a gateway service, so the first
+  background launch does not spend 1-2 minutes on setup and hit a startup
+  timeout.
+- **`nastech update` follows upstream `stable` by default.** Unconfigured
+  checkouts track the latest GitHub Release. The rolling `main` branch is
+  opt-in through `nastech update --set-channel main`. See
+  [Two update channels](#two-update-channels).
+- **A native `nastech update` hands dependencies to upstream.** Upstream's
+  package manager then keeps its environment under `NASTECH_HOME/installs` and
+  its launchers in `~/.local/bin` (or `NASTECH_HOME\bin` on Windows).
+  `nastech-npm status` shows who owns the dependencies. An npm reinstall or a
+  same-version `nastech-npm update` takes them back. See
+  [Native upstream channel](#native-upstream-channel).
+- **The runtime uses Python 3.14** since `0.21.6`, matching upstream. See
+  [Python 3.14 in release 0.21.6](#python-314-in-release-0216).
+
 > [!IMPORTANT]
 > **The deployment model changed in `0.20.0`.** Upstream Nastech Agent stopped
 > publishing new PyPI releases. This bridge now creates a package-local Git
@@ -27,9 +53,11 @@ by Nastech Research.
 
 ## Contents
 
+- [Important recent changes](#important-recent-changes)
 - [Choose an installation method](#choose-an-installation-method)
 - [Migration from pre-0.20](#migration-from-pre-020)
 - [Install](#install)
+- [npm 12 and install scripts](#npm-12-and-install-scripts)
 - [Two update channels](#two-update-channels)
 - [Move from npm to an upstream-managed install](#move-from-npm-to-an-upstream-managed-install)
 - [Commands](#commands)
@@ -49,7 +77,7 @@ before copying an install command.
 
 | Method | Install | Code and venv | Updates | Removal |
 | --- | --- | --- | --- | --- |
-| npm-isolated (recommended for npm users) | Global: `npm install --global nastech-agent`; project: `npm install nastech-agent` | Inside the npm package | `nastech update` or `nastech-npm update` | Matching global/project `npm uninstall` |
+| npm-isolated (recommended for npm users) | Global: `npm install --global nastech-agent`; project: `npm install nastech-agent` ([npm 12](#npm-12-and-install-scripts)) | Inside the npm package | `nastech-npm update` or `nastech update` | Matching global/project `npm uninstall` |
 | upstream-managed | [Official upstream installer](https://github.com/NastechResearch/nastech-agent#quick-install) or the handoff below | User-scoped `$NASTECH_HOME/nastech-agent` | `nastech update` | `nastech uninstall` |
 | manual development | [Upstream contributing guide](https://nastech-agent.nastechresearch.com/docs/developer-guide/contributing) | Developer checkout with an external venv | Developer-managed Git and `uv` | Remove the selected checkout and venv |
 
@@ -112,7 +140,7 @@ Starting with `0.20.0`:
   metadata;
 - upstream source is checked out at the exact GitHub Release tag and commit;
 - dependencies are synchronized from upstream `uv.lock`;
-- `nastech update` remains the native upstream rolling updater;
+- `nastech update` remains the native upstream updater;
 - `nastech-npm update` is the explicit npm Release updater.
 
 Upgrade globally with:
@@ -155,6 +183,14 @@ minutes. A Windows test installation of `0.20.0` occupied about 450 MB after
 the temporary dependency cache was removed; size varies by platform and future
 upstream dependencies.
 
+If npm skipped the install script (npm 12 does by default, as does
+`--ignore-scripts`), the first `nastech` or `nastech-agent` launch performs the
+same provisioning before starting Nastech, or you can run it explicitly:
+
+```bash
+nastech-npm setup
+```
+
 > [!WARNING]
 > Stop running Nastech gateways and agents before an npm reinstall or npm-channel
 > update. npm may replace the package-local checkout and virtual environment.
@@ -165,16 +201,73 @@ upstream dependencies.
 > can delete the package-local runtime without removing the npm package. Use
 > `npm uninstall nastech-agent` or `npm uninstall --global nastech-agent`.
 
+## npm 12 and install scripts
+
+npm 12 blocks dependency install scripts by default. A plain
+`npm install --global nastech-agent` then installs only the command shims and
+prints `install scripts blocked`. The bridge handles this itself: the first
+`nastech` (or `nastech-agent`, or `npx nastech`) launch runs the package's own
+installer, prints a one-line note to stderr, and continues once the runtime is
+ready. This is a one-time download that usually takes 1-2 minutes; concurrent
+first launches wait for a single setup. You can also provision ahead of time:
+
+```bash
+nastech-npm setup
+```
+
+> [!IMPORTANT]
+> Run `nastech-npm setup` once before you register `nastech` with an MCP client,
+> a gateway service, or any other program that starts it in the background.
+> Otherwise the first background launch spends 1-2 minutes on setup before
+> Nastech writes anything to stdout, and the client may give up on a startup
+> timeout. Do the same after any `npm install` or `npm update` that replaced
+> the package without running its install script; `nastech-npm update` already
+> provisions the new release before it returns.
+
+To let npm run the install script as on npm 11 and earlier:
+
+```bash
+# global, once
+npm install --global --allow-scripts=nastech-agent nastech-agent
+
+# global, every future install
+npm config set allow-scripts=nastech-agent --location=user
+```
+
+For a project dependency, npm 12 rejects `--allow-scripts` and records the
+approval in `package.json` instead:
+
+```bash
+npm install nastech-agent
+npm install-scripts approve nastech-agent
+npm rebuild nastech-agent
+```
+
+By default `approve` pins the entry to the installed version
+(`"allowScripts": {"nastech-agent@<version>": true}`), so every version bump
+needs a new approval. `npm install-scripts approve --no-allow-scripts-pin nastech-agent`
+writes a name-only entry instead. Without any approval, `nastech-npm setup` or
+the first launch provisions the runtime.
+
+`nastech-npm update` does not depend on npm running the script either: after
+npm installs the checked release, it runs the new package's installer directly
+when the runtime is missing. On npm 11 and earlier nothing changes, because
+npm has already provisioned the runtime by then.
+
+Set `NASTECH_NPM_AUTO_SETUP=0` to turn off provisioning on launch; `nastech` then
+exits with an error that points to `nastech-npm setup`.
+
 ## Two update channels
 
 The bridge intentionally exposes two independent update channels.
 
 | Channel | Command | Source | Result |
 | --- | --- | --- | --- |
-| Native rolling | `nastech update` | Upstream Git branch, normally `main` | Runs the unmodified upstream updater |
 | npm Release | `nastech-npm update` | Latest published `nastech-agent` npm version | Returns to the latest GitHub Release pinned by npm |
+| Native upstream | `nastech update` | Upstream `stable` channel by default: the latest GitHub Release, forward only | Runs the unmodified upstream updater |
+| Native rolling (opt-in) | `nastech update --set-channel main`, then `nastech update` | Upstream `main` branch | Runs the unmodified upstream updater on the rolling branch |
 
-### Native rolling channel
+### Native upstream channel
 
 ```bash
 nastech update --check
@@ -185,17 +278,73 @@ These arguments are passed directly to the official upstream console
 entrypoint. The bridge does not replace `cmd_update`, set `NASTECH_MANAGED`, or
 translate the command into npm operations.
 
-After a native update, the source checkout can be newer than both the npm
-package version and the latest upstream GitHub Release. This is expected. npm
-integrity and provenance still cover the bridge package, but no longer attest
-to source subsequently fetched by the native updater.
+Since upstream `v0.21.6`, an official checkout with no configured channel
+tracks `stable`: `nastech update --check` prints `Update channel: stable`, and
+`nastech update` moves only forward to the latest upstream GitHub Release. The
+package-local checkout counts as such a checkout. The rolling `main` branch is
+opt-in through `nastech update --set-channel main` (`--set-channel stable`
+returns). Because the bridge publishes each upstream Release to npm, the
+native stable channel usually reaches a new Release before `nastech-npm update`
+does, and lands on the same commit.
 
-The upstream updater may also install its own managed tools, dependencies, or
-runtime files according to upstream behavior. In the current upstream release,
-that includes a managed `uv` under `NASTECH_HOME/bin` (normally `~/.nastech/bin`)
-and may include checkout-local runtime-repair files. This is outside the npm
-release-pinned boundary and is the explicit tradeoff for keeping native update
-behavior unchanged.
+After a native update, the source checkout can be newer than the npm package
+version, and on the `main` channel newer than the latest upstream GitHub
+Release. This is expected. npm integrity and provenance still cover the bridge
+package, but no longer attest to source subsequently fetched by the native
+updater.
+
+The upstream updater also manages its own tools and environments according to
+upstream behavior. In upstream `v0.22.x` it unshallows the package-local Git
+checkout, builds a new dependency environment with its own managed Python and
+`uv` under `NASTECH_HOME/installs` and `NASTECH_HOME/tools`, writes an
+`install-stamp.json` into the checkout, and can publish `nastech` launchers
+outside npm: `~/.local/bin` on macOS and Linux, and `NASTECH_HOME\bin` added to
+the user `PATH` on Windows. These are outside the npm release-pinned boundary
+and are the explicit tradeoff for keeping native update behavior unchanged.
+
+After a native update, upstream owns the dependency environment and the
+launchers:
+
+- Upstream records the environment it built under
+  `NASTECH_HOME/installs/<key>`, where the key is derived from the checkout
+  path, marks the checkout as self-managed with an untracked
+  `install-stamp.json`, and selects that environment at startup instead of the
+  package's own `venv`. `nastech-npm status` reports this as
+  `dependencies: upstream package manager` (`dependenciesOwner: "upstream-pm"`
+  in `--json`, with the selected environment in `dependencyEnvironment`) and
+  does not report the `npm-release` channel. The record lives in
+  `~/.nastech/installs` (`%LOCALAPPDATA%\nastech\installs` on Windows) unless
+  `NASTECH_HOME` points outside that directory, in which case it lives in
+  `NASTECH_HOME/installs` (or `<root>/installs` for a `<root>/profiles/<name>`
+  home); `<key>` is the first 16 hex digits of the SHA-256 of the
+  `runtime source` path that `nastech-npm status` prints.
+- npm takes the dependencies back whenever the bridge puts the checkout back
+  on the commit pinned by the npm package: after `npm install` replaces the
+  package (or `nastech-npm update` installs a newer one) and provisions a fresh
+  checkout, and when a same-version `nastech-npm update` resets the checkout in
+  place. The installer then removes that `installs/<key>` directory and the
+  checkout's `install-stamp.json`, prints what it removed, and upstream falls
+  back to the package `venv`. Nothing else under `NASTECH_HOME` is touched, so
+  upstream's shared tools under `NASTECH_HOME/tools` and all user data stay.
+  `nastech-npm setup` and `npm rebuild` for the same version keep the existing
+  checkout and therefore keep a native update, dependencies included. The
+  installer uses the `NASTECH_HOME` of the shell it runs in; run it with the
+  same `NASTECH_HOME` as `nastech update`.
+- The launchers upstream publishes in `~/.local/bin` execute files inside the
+  npm package (`runtime/nastech-agent/.nastech/bin`). They stop working once npm
+  reinstalls or removes the package; if `~/.local/bin` comes before the npm
+  prefix in `PATH`, `nastech` then fails instead of reaching the npm shim.
+  Remove those three files (`nastech`, `nastech-agent`, `nastech-acp`) if they
+  point into the npm package. Setting `cli.expose_on_path: false` in
+  `NASTECH_HOME/config.yaml` stops upstream from publishing them on macOS and
+  Linux; it has no effect on Windows, where upstream publishes its launchers
+  in the `bin` directory it adds to the user `PATH`.
+
+To return fully to npm ownership after a native update, run `nastech-npm update`
+or reinstall the package, and remove those launchers yourself; the bridge does
+not remove files outside the npm package other than that `installs/<key>`
+directory. User configuration, sessions, and skills elsewhere in `NASTECH_HOME`
+are not affected.
 
 ### npm Release channel
 
@@ -205,6 +354,17 @@ Inspect the local relationship between npm and the live checkout:
 nastech-npm status
 nastech-npm status --json
 ```
+
+`runtimeChannel` is `npm-release` only when the checkout is clean at the commit
+pinned by the npm package and npm owns its dependencies. It is
+`upstream-native` when the source has moved, when upstream's package manager
+has recorded a dependency environment for the checkout
+(`dependenciesOwner: "upstream-pm"`, read from
+`<root>/installs/<key>/facts.json` exactly where upstream looks), or when the
+checkout carries an untracked `install-stamp.json` with
+`updateMechanism: "self"` (`upstreamSelfManagedStamp`), which hands it to
+upstream's package manager on its next launch. `nastech-npm status` reads only
+the record for the active Nastech root, the one upstream itself selects first.
 
 Check the npm registry:
 
@@ -228,13 +388,16 @@ npm install --global --registry=https://registry.npmjs.org nastech-agent@<checke
 npm install --registry=https://registry.npmjs.org nastech-agent@<checked-version>
 ```
 
-An npm update intentionally replaces native rolling changes with the exact
-checkout pinned by the npm Release. If npm is already at the latest version but
-the live checkout has moved, `nastech-npm update` directly reprovisions that
-same release commit. This discards tracked source changes in the package-local
-checkout; upstream user configuration under `NASTECH_HOME` is unaffected.
-Running `npm rebuild` for the same package version instead
-preserves an existing native-updated checkout and only resynchronizes its
+An npm update intentionally replaces source moved by a native update with
+the exact checkout pinned by the npm Release. If npm is already at the latest version but
+the live checkout has moved, or upstream's package manager owns its
+dependencies, `nastech-npm update` directly reprovisions that same release
+commit. This discards tracked source changes in the package-local checkout and
+returns dependency selection to the package `venv` as described under
+[Native upstream channel](#native-upstream-channel); upstream user
+configuration under `NASTECH_HOME` is unaffected.
+Running `nastech-npm setup` (or `npm rebuild`) for the same package version
+instead preserves an existing native-updated checkout and only resynchronizes its
 environment.
 
 ### Python 3.14 in release 0.21.6
@@ -300,7 +463,7 @@ Configuration, credentials, sessions, memories, skills, and other user state
 under `NASTECH_HOME` are preserved. The command refuses a non-Git target, a Git
 target with an unexpected origin or uncommitted files, a `NASTECH_HOME` inside
 the npm package, or a runtime that has moved off its packaged Release. Run
-`nastech-npm update` first if native rolling changes need to be reset before
+`nastech-npm update` first if native update changes need to be reset before
 handoff. Existing upstream checkout changes must be committed, stashed, or
 removed explicitly; the bridge never answers an upstream restore prompt.
 
@@ -347,6 +510,7 @@ then install the exact checked canonical version.
 | `nastech-npm status [--json]` | Report npm identity, exact live Git commit, channel, dirty state, and install scope |
 | `nastech-npm check [--json]` | Read the canonical npm Release channel without changing files |
 | `nastech-npm update` | Install the checked exact npm version or reset the current runtime to its packaged Release |
+| `nastech-npm setup` | Install or repair the isolated runtime of the installed npm version (alias: `provision`) |
 | `nastech-npm methods [--json]` | List supported installation/ownership models for users and automation |
 | `nastech-npm migrate upstream [--json]` | Show the one-way upstream handoff plan without changing files |
 | `nastech-npm migrate upstream --yes` | Execute, verify, and finish the upstream handoff |
@@ -354,7 +518,10 @@ then install the exact checked canonical version.
 
 ## How installation works
 
-`scripts/postinstall.js` performs the following without invoking a shell:
+`scripts/postinstall.js` performs the following without invoking a shell. npm
+runs it as the package install script; when npm skips that script, the first
+launch, `nastech-npm setup`, and `nastech-npm update` run the same file directly
+with the current Node.js under a lock file in the package directory.
 
 1. Validates the upstream repository, Release tag, and full commit SHA stored
    in `package.json`.
@@ -386,7 +553,9 @@ macOS/Linux:   runtime/nastech-agent/venv/bin/nastech
 ```
 
 Arguments, current working directory, standard streams, exit code, and native
-upstream update handling are preserved.
+upstream update handling are preserved. When the console script is missing,
+the launcher provisions the runtime first and sends that output to stderr, so
+the command's stdout stays clean.
 
 ## Runtime layout and isolation
 
@@ -438,7 +607,8 @@ non-prerelease upstream GitHub Release once and then:
 6. publishes through npm trusted publishing with provenance.
 
 Polling follows GitHub Releases, not PyPI and not the tip of `main`. Native
-`nastech update` remains independent and may advance between Releases.
+`nastech update` remains independent; it follows Releases by default and the
+`main` branch only after `nastech update --set-channel main`.
 
 ## Security and privacy
 
@@ -462,10 +632,13 @@ npm install --ignore-scripts ./nastech-agent-*.tgz
 After review:
 
 ```bash
-npm rebuild nastech-agent
+nastech-npm setup
 ```
 
-Use `npm rebuild --global nastech-agent` for a global installation.
+`npm rebuild nastech-agent` (`npm rebuild --global nastech-agent` for a global
+installation) does the same on npm 11 and earlier, and on npm 12 once the
+install script is allowed. Running `nastech` before the review also provisions
+the runtime; set `NASTECH_NPM_AUTO_SETUP=0` while auditing to prevent that.
 
 ## Troubleshooting
 
@@ -478,16 +651,21 @@ Git is required for the native 'nastech update' channel
 Install Git, confirm `git --version`, and run:
 
 ```bash
-npm rebuild nastech-agent
+nastech-npm setup
 ```
 
 ### Runtime is not ready
 
-If installation was performed with `--ignore-scripts`, provision it explicitly:
+If npm skipped the install script (npm 12 by default, or `--ignore-scripts`),
+the first `nastech` launch provisions the runtime. If that failed or was
+disabled with `NASTECH_NPM_AUTO_SETUP=0`, provision it explicitly:
 
 ```bash
-npm rebuild nastech-agent
+nastech-npm setup
 ```
+
+For a root-owned global npm prefix, run it with the same privileges used for
+`npm install --global`.
 
 ### Native and npm versions differ
 
@@ -506,10 +684,10 @@ package runtime, then retry the npm update.
 
 ### `nastech uninstall` broke an npm installation
 
-Rebuild or reinstall the npm package:
+Re-provision or reinstall the npm package:
 
 ```bash
-npm rebuild nastech-agent
+nastech-npm setup
 # or
 npm install --global nastech-agent@latest
 ```

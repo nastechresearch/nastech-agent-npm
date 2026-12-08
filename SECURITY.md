@@ -14,8 +14,9 @@ updates.
 
 Security fixes in upstream Nastech Agent become available to this channel after
 upstream publishes a GitHub Release and the matching npm bridge passes its
-release checks. The native rolling channel can receive upstream commits sooner,
-with the different trust boundary described below.
+release checks. The native upstream updater can apply a Release sooner, and
+upstream `main` commits when switched to the rolling channel, with the
+different trust boundary described below.
 
 ## Reporting a vulnerability
 
@@ -64,7 +65,8 @@ The bridge is intended to preserve these properties:
 4. Release installation fetches the recorded Git tag and verifies that it
    resolves to the full commit SHA recorded in `package.json`.
 5. npm lifecycle installer deletion/replacement targets must resolve inside
-   the npm package.
+   the npm package. The only exception is the upstream install state named in
+   invariant 12.
 6. Python, the virtual environment, the Git checkout, and temporary caches
    created by npm lifecycle installation remain inside the npm package.
 7. `nastech update` is passed to the upstream console entrypoint unchanged; the
@@ -77,6 +79,19 @@ The bridge is intended to preserve these properties:
     A handoff requires `migrate upstream --yes`, uses the script from the
     verified Release checkout, pins the same full commit, verifies the new
     checkout/venv, and removes npm ownership only after that verification.
+11. When npm skips the install script, the bridge provisions only by running
+    the installed package's own `scripts/postinstall.js` with the current
+    Node.js, with the same verification and package-local boundary as the
+    npm lifecycle. It never passes `--allow-scripts` to npm or changes npm
+    configuration.
+12. Under `NASTECH_HOME`, the installer deletes only `<root>/installs/<key>`,
+    the install state upstream's package manager keeps for this package's
+    checkout, with `<root>` from upstream's `get_default_nastech_root` and
+    `<key>` from its `install_key`, and only after it has replaced or reset
+    the checkout to the pinned commit. The key must be 16 hex digits and
+    neither `installs` nor the target may be a symbolic link. Inside the
+    package it additionally deletes only the checkout's untracked
+    `install-stamp.json`. Every removed path is printed.
 
 A change that violates one of these invariants is security-relevant even if no
 exploit has yet been demonstrated.
@@ -93,6 +108,18 @@ npm install --global nastech-agent
 Lifecycle scripts execute with the installing user's permissions. Review the
 package before installation when that is not an acceptable trust decision; the
 audit procedure below avoids lifecycle execution.
+
+npm 12 blocks dependency install scripts by default, so `npm install` may leave
+only the command shims. The same `scripts/postinstall.js` then runs when the
+user first starts `nastech` or `nastech-agent`, runs `nastech-npm setup`, or
+updates with `nastech-npm update`. It runs with the permissions of that user,
+in the package directory, under a lock file
+(`.nastech-agent-provision.lock`) that serializes concurrent first launches.
+Starting a Nastech command is treated as consent to provision it; set
+`NASTECH_NPM_AUTO_SETUP=0` to require an explicit `nastech-npm setup` instead.
+Allowing the script in npm (`--allow-scripts=nastech-agent` for global installs,
+`npm install-scripts approve nastech-agent` for projects) restores provisioning
+during installation.
 
 ## Exact install behavior
 
@@ -136,7 +163,7 @@ The bridge deliberately provides two update channels.
 registry. When a newer package exists, `nastech-npm update` installs the exact
 version that was checked from that same registry; it does not perform a second
 mutable `@latest` resolution. If the npm package is already current, the command
-resets a clean rolling checkout in place to the tag/commit pinned by the
+resets a clean natively updated checkout in place to the tag/commit pinned by the
 installed npm version. A dirty or damaged checkout is replaced transactionally
 with rollback where possible.
 
@@ -144,7 +171,7 @@ npm integrity and provenance cover the bridge tarball and its pinned Release
 identity. They do not include dependencies downloaded during lifecycle
 execution.
 
-### Native rolling channel
+### Native upstream channel
 
 `nastech update` and `nastech update --check` run the unmodified upstream updater.
 The updater normally follows upstream `main`, mutates the package-local checkout
@@ -213,6 +240,9 @@ runtime/cache/
 runtime/python/
 runtime/nastech-agent/
 ```
+
+Provisioning also creates the transient `.nastech-agent-provision.lock` while
+it runs.
 
 It does not modify system Python, shell profiles, the global `PATH` beyond
 normal npm command shims, services, scheduled tasks, or Git configuration.
@@ -338,6 +368,10 @@ npm rebuild nastech-agent
 # or, for a global installation:
 npm rebuild --global nastech-agent
 ```
+
+`npm rebuild nastech-agent` (or `npm rebuild --global nastech-agent`) is
+equivalent on npm 11 and earlier, and on npm 12 once the install script is
+allowed.
 
 Security scanners are expected to flag the lifecycle script. Treat that as a
 prompt to review the explicit download, verification, and execution boundary,

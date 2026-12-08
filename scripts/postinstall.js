@@ -6,8 +6,10 @@ const path = require("node:path");
 
 const packageJson = require("../package.json");
 const { getRelatedPackageNames } = require("../lib/package-metadata");
+const { holdProvisionLockForInstaller } = require("../lib/provision");
 const { getRuntimeSourceDirectory, getVenvDirectory } = require("../lib/python-launcher");
 const { configureRuntimeSparseCheckout } = require("../lib/runtime-checkout");
+const { reclaimNpmOwnership } = require("../lib/upstream-ownership");
 const { ensureUv, UV_VERSION } = require("../lib/uv-installer");
 
 const packageName = packageJson.name;
@@ -205,6 +207,34 @@ function installPinnedCheckout() {
   };
 }
 
+// A native 'nastech update' leaves upstream's package manager in charge of the
+// checkout's dependencies: a record under NASTECH_HOME/installs/<key> that
+// selects its own environment, and a self-managed install stamp in the
+// checkout. Once this installer has put the checkout back on the pinned
+// commit, remove exactly those two so the package venv is used again. Only
+// the paths that replace or reset the checkout call this; keeping the
+// checkout keeps a native update, and its dependencies, on purpose.
+function reclaimDependencyOwnership() {
+  const result = reclaimNpmOwnership(sourceDirectory, {
+    isTracked(file) {
+      try {
+        return git(["-C", sourceDirectory, "ls-files", "--", file], { capture: true }) !== "";
+      } catch {
+        return null;
+      }
+    }
+  });
+  if (result.removed.length > 0) {
+    console.log("Dependency selection returned to the npm package venv.");
+  }
+  if (result.failed.length > 0) {
+    console.warn(
+      "Upstream's package manager may still select its own environment for this checkout; " +
+        "'nastech-npm status' shows the owner. Stop running Nastech processes and run 'nastech-npm update' to retry."
+    );
+  }
+}
+
 function uvBootstrapEnvironment() {
   const env = {
     ...process.env,
@@ -276,6 +306,17 @@ function warnIfRelatedPackageInstalled() {
 }
 
 async function main() {
+  const lock = holdProvisionLockForInstaller(packageRoot, {
+    onWait: (holder) => console.log(`Waiting for another Nastech Agent setup to finish${holder?.pid ? ` (PID ${holder.pid})` : ""}...`)
+  });
+  try {
+    await provision();
+  } finally {
+    lock.release();
+  }
+}
+
+async function provision() {
   validateMetadata();
   warnIfRelatedPackageInstalled();
   console.log(ensureGit());
@@ -290,7 +331,7 @@ async function main() {
 
   try {
     if (keepCurrentCheckout) {
-      console.log("Keeping the existing checkout; native rolling updates are preserved for this npm version.");
+      console.log("Keeping the existing checkout; native updates are preserved for this npm version.");
     } else if (resetCurrentCheckout) {
       console.log("Resetting the clean runtime to the release commit pinned by this npm package...");
       transaction = resetPinnedCheckoutInPlace();
@@ -318,6 +359,7 @@ async function main() {
       npmUpdateCommand: "nastech-npm update"
     };
     fs.writeFileSync(runtimeMarkerPath, `${JSON.stringify(runtimeMarker, null, 2)}\n`, "utf8");
+    const checkoutReprovisioned = transaction !== null;
     transaction?.commit();
     console.log("Nastech Agent npm runtime is ready.");
     console.log("Use 'nastech update' for upstream rolling updates or 'nastech-npm update' for npm releases.");

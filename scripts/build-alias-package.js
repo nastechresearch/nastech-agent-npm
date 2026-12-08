@@ -33,9 +33,11 @@ for (const relativePath of [
   "bin/nastech-npm.js",
   "lib/npm-channel.js",
   "lib/package-metadata.js",
+  "lib/provision.js",
   "lib/python-launcher.js",
   "lib/runtime-checkout.js",
   "lib/upstream-migration.js",
+  "lib/upstream-ownership.js",
   "lib/uv-installer.js",
   "scripts/postinstall.js"
 ]) {
